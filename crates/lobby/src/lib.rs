@@ -6,11 +6,14 @@
 //! | `POST /sessions` | lists a session, answering with its id and the host's token |
 //! | `PUT /sessions/{id}` | the host saying it is still there, with its `Status` |
 //! | `DELETE /sessions/{id}` | the host taking it down |
-//! | `GET /sessions?protocol=N` | the list, less the sessions that asked to be left off it |
-//! | `GET /codes/{code}?protocol=N` | the session with that code, listed or not |
+//! | `GET /sessions?protocol=N&game=G` | the list, less the sessions that asked to be left off it |
+//! | `GET /codes/{code}?protocol=N&game=G` | the session with that code, listed or not |
 //! | `GET /healthz`, `GET /metrics` | for the cluster's probes and scraping |
 //! | `GET /` | a page saying what this is, where its source is, and how busy it is |
 //! | `GET /favicon.ico` | the picture a browser puts beside that page: a brick |
+//!
+//! A game sees only sessions of its own `game` and `protocol`; one that names no game
+//! is Brick Racers (`lobby_api::GAME`), as every one did before there was more than one.
 //!
 //! Nothing is kept across a restart: a host whose session has gone is told so by its
 //! next beat (404) and lists it again.
@@ -41,6 +44,7 @@ const MAX_BODY: usize = 4096;
 
 struct Entry {
     session: Session,
+    game: String,
     protocol: u32,
     token: String,
     /// What finds it without the list, and whether it is kept off the list.
@@ -152,7 +156,8 @@ async fn register(
     headers: HeaderMap,
     Json(ask): Json<Register>,
 ) -> Result<Json<Registered>, StatusCode> {
-    let fits = named(&ask.name)
+    let fits = named(&ask.game)
+        && named(&ask.name)
         && named(&ask.host)
         && !ask.endpoint.is_empty()
         && ask.endpoint.len() <= MAX_ENDPOINT
@@ -189,6 +194,7 @@ async fn register(
         id.clone(),
         Entry {
             session,
+            game: ask.game,
             protocol: ask.protocol,
             token: token.clone(),
             code: code.clone(),
@@ -247,14 +253,22 @@ async fn close(
 
 #[derive(Deserialize)]
 struct Which {
+    #[serde(default = "lobby_api::this_game")]
+    game: String,
     protocol: u32,
+}
+
+impl Which {
+    fn sees(&self, entry: &Entry) -> bool {
+        entry.game == self.game && entry.protocol == self.protocol
+    }
 }
 
 async fn list(State(lobby): State<Shared>, Query(which): Query<Which>) -> Json<Vec<Session>> {
     let sessions = lobby.live();
     let mut found: Vec<Session> = sessions
         .values()
-        .filter(|e| e.protocol == which.protocol && !e.unlisted)
+        .filter(|e| which.sees(e) && !e.unlisted)
         .map(|e| e.session.clone())
         .collect();
     found.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
@@ -270,7 +284,7 @@ async fn find(
     lobby
         .live()
         .values()
-        .find(|e| e.protocol == which.protocol && e.code.eq_ignore_ascii_case(&code))
+        .find(|e| which.sees(e) && e.code.eq_ignore_ascii_case(&code))
         .map(|e| Json(e.session.clone()))
         .ok_or(StatusCode::NOT_FOUND)
 }
@@ -290,6 +304,15 @@ fn escaped(text: &str) -> String {
     })
 }
 
+/// A game as the page names it: those known by their own names, any other by its key.
+fn game_name(game: &str) -> String {
+    match game {
+        lobby_api::GAME => "Brick Racers".to_string(),
+        "zombies" => "Zombies".to_string(),
+        other => escaped(other),
+    }
+}
+
 /// So many seconds, as a person would say it.
 fn span(seconds: u64) -> String {
     match seconds {
@@ -306,14 +329,16 @@ async fn home(State(lobby): State<Shared>) -> Html<String> {
     // Every session is counted, and those that asked to be left off the list are
     // left out of the table too.
     let (mut sessions, mut shown): (Vec<Session>, Vec<bool>) = (Vec::new(), Vec::new());
-    let mut live: Vec<(Session, bool)> = lobby
+    let mut games = Vec::new();
+    let mut live: Vec<(Session, bool, String)> = lobby
         .live()
         .values()
-        .map(|e| (e.session.clone(), !e.unlisted))
+        .map(|e| (e.session.clone(), !e.unlisted, e.game.clone()))
         .collect();
     live.sort_by(|a, b| a.0.name.cmp(&b.0.name).then_with(|| a.0.id.cmp(&b.0.id)));
-    for (session, listed) in live {
+    for (session, listed, game) in live {
         sessions.push(session);
+        games.push(game);
         shown.push(listed);
     }
     let players: usize = sessions
@@ -327,16 +352,18 @@ async fn home(State(lobby): State<Shared>) -> Html<String> {
     let rows: String = sessions
         .iter()
         .zip(&shown)
-        .filter(|(_, shown)| **shown)
-        .map(|(session, _)| {
+        .zip(&games)
+        .filter(|((_, shown), _)| **shown)
+        .map(|((session, _), game)| {
             let doing = match (session.status.racing, session.status.circuit.is_empty()) {
-                (true, false) => format!("racing {}", escaped(&session.status.circuit)),
-                (true, true) => "racing".to_string(),
+                (true, false) => format!("playing {}", escaped(&session.status.circuit)),
+                (true, true) => "playing".to_string(),
                 (false, _) => "in the room".to_string(),
             };
             let locked = if session.locked { "password" } else { "open" };
             format!(
-                "<tr><td>{}</td><td>{}</td><td>{}/{}</td><td>{doing}</td><td>{locked}</td></tr>",
+                "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}/{}</td><td>{doing}</td><td>{locked}</td></tr>",
+                game_name(game),
                 escaped(&session.name),
                 escaped(&session.host),
                 session.status.players,
@@ -345,10 +372,10 @@ async fn home(State(lobby): State<Shared>) -> Html<String> {
         })
         .collect();
     let table = if rows.is_empty() {
-        "<p>Nobody is hosting a race just now.</p>".to_string()
+        "<p>Nobody is hosting a game just now.</p>".to_string()
     } else {
         format!(
-            "<table><tr><th>Session</th><th>Host</th><th>Players</th><th>Now</th><th>Entry</th></tr>{rows}</table>"
+            "<table><tr><th>Game</th><th>Session</th><th>Host</th><th>Players</th><th>Now</th><th>Entry</th></tr>{rows}</table>"
         )
     };
     Html(format!(
@@ -357,7 +384,7 @@ async fn home(State(lobby): State<Shared>) -> Html<String> {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>Brick Racers lobby</title>
+<title>Game lobby</title>
 <link rel="icon" type="image/png" href="/favicon.ico">
 <style>
 body {{ font: 16px/1.5 system-ui, sans-serif; max-width: 44rem; margin: 3rem auto; padding: 0 1rem; }}
@@ -367,14 +394,14 @@ dd {{ margin: 0; font-size: 1.6rem; font-variant-numeric: tabular-nums; }}
 table {{ border-collapse: collapse; width: 100%; }}
 th, td {{ text-align: left; padding: .35rem .6rem .35rem 0; border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent); }}
 </style>
-<h1>Brick Racers lobby</h1>
-<p>The list of races being hosted online in Brick Racers. This server only keeps the list: players connect to each other directly, and nothing of a race passes through here.</p>
-<p>The game and this server: <a href="{SOURCE}">{SOURCE}</a></p>
+<h1>Game lobby</h1>
+<p>The list of games being hosted online, in Brick Racers and Zombies. This server only keeps the list: players connect to each other directly, and nothing of a game passes through here.</p>
+<p>This server: <a href="{SOURCE}">{SOURCE}</a></p>
 <h2>Now</h2>
 <dl>
 <div><dt>Sessions</dt><dd>{now}</dd></div>
 <div><dt>Players</dt><dd>{players}</dd></div>
-<div><dt>Racing</dt><dd>{racing}</dd></div>
+<div><dt>Playing</dt><dd>{racing}</dd></div>
 </dl>
 {table}
 <h2>Since this server started</h2>
@@ -439,11 +466,12 @@ mod tests {
     use axum::body::Body;
     use axum::http::Request;
     use http_body_util::BodyExt;
-    use lobby_api::PROTOCOL;
+    use lobby_api::{GAME, PROTOCOL};
     use tower::ServiceExt;
 
     fn ask(name: &str) -> Register {
         Register {
+            game: GAME.into(),
             protocol: PROTOCOL,
             name: name.into(),
             host: "Rocket Racer".into(),
@@ -652,11 +680,11 @@ mod tests {
                 && !page.contains("<b>Friday")
         );
         assert!(
-            page.contains("<td>3/6</td><td>racing Royal Knights Raceway</td><td>password</td>")
+            page.contains("<td>3/6</td><td>playing Royal Knights Raceway</td><td>password</td>")
         );
         assert!(
             page.contains("<dt>Players</dt><dd>4</dd>")
-                && page.contains("<dt>Racing</dt><dd>1</dd>")
+                && page.contains("<dt>Playing</dt><dd>1</dd>")
         );
     }
 
@@ -816,6 +844,78 @@ mod tests {
             send(&app, "GET", "/healthz", None, None, None).await,
             (StatusCode::OK, "ok".to_string())
         );
+    }
+
+    #[tokio::test]
+    async fn each_game_sees_only_its_own_sessions() {
+        let app = app();
+        let theirs = Register {
+            game: "zombies".into(),
+            ..ask("Round one")
+        };
+        let other = host(&app, &theirs, None).await;
+        let ours = host(&app, &ask("Friday night"), None).await;
+        // A game that names none is this one, so neither the list nor a code shows it
+        // the other game's session.
+        let seen = listing(&app, PROTOCOL).await;
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].id, ours.id);
+        let (status, _) = send(
+            &app,
+            "GET",
+            &format!("/codes/{}?protocol={PROTOCOL}", other.code),
+            None,
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        // The page shows both, each named for its game.
+        let (_, page) = send(&app, "GET", "/", None, None, None).await;
+        assert!(page.contains("<td>Zombies</td><td>Round one</td>"));
+        assert!(page.contains("<td>Brick Racers</td><td>Friday night</td>"));
+        // The other game, naming itself, sees its own and not this one's.
+        let path = format!("/sessions?protocol={PROTOCOL}&game=zombies");
+        let (_, body) = send(&app, "GET", &path, None, None, None).await;
+        let seen: Vec<Session> = serde_json::from_str(&body).unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].id, other.id);
+        let path = |code: &str| format!("/codes/{code}?protocol={PROTOCOL}&game=zombies");
+        assert_eq!(
+            send(&app, "GET", &path(&other.code), None, None, None)
+                .await
+                .0,
+            StatusCode::OK
+        );
+        assert_eq!(
+            send(&app, "GET", &path(&ours.code), None, None, None)
+                .await
+                .0,
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    #[tokio::test]
+    async fn a_host_that_names_no_game_is_of_this_one() {
+        let app = app();
+        // As a game from before there was more than one asks: no `game` at all.
+        let mut old = serde_json::to_value(ask("Old friends")).unwrap();
+        old.as_object_mut().unwrap().remove("game");
+        let (status, _) = send(&app, "POST", "/sessions", None, None, Some(old.to_string())).await;
+        assert_eq!(status, StatusCode::OK);
+        let path = format!("/sessions?protocol={PROTOCOL}&game={GAME}");
+        let (_, body) = send(&app, "GET", &path, None, None, None).await;
+        let seen: Vec<Session> = serde_json::from_str(&body).unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].name, "Old friends");
+        // A game must be named as a session is, if it is named at all.
+        let blank = Register {
+            game: " ".into(),
+            ..ask("Nobody's")
+        };
+        let body = Some(serde_json::to_string(&blank).unwrap());
+        let (status, _) = send(&app, "POST", "/sessions", None, None, body).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     }
 
     #[tokio::test]

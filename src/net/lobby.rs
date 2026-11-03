@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use bevy::prelude::*;
 use lobby_api::{
-    BEAT_EVERY, MAX_PLAYERS, PROTOCOL, Register, Registered, Session as Listed, Status,
+    BEAT_EVERY, GAME, MAX_PLAYERS, PROTOCOL, Register, Registered, Session as Listed, Status,
 };
 use reqwest::StatusCode;
 
@@ -20,7 +20,7 @@ use super::{Role, Session, Wire};
 use crate::menu::{Circuits, Screen, Settings};
 
 /// Where the lobby is, unless `BRICK_LOBBY` says otherwise.
-const LOBBY: &str = "https://racers.jchevertonwynne.uk";
+const LOBBY: &str = "https://play.jchevertonwynne.uk";
 
 #[derive(thiserror::Error, Debug)]
 enum LobbyError {
@@ -113,9 +113,10 @@ impl Lobby {
 
     /// Reads the list afresh; `sessions` has it once the lobby has answered.
     pub fn list(&self) {
-        let request = self
-            .client
-            .get(format!("{}/sessions?protocol={PROTOCOL}", self.url));
+        let request = self.client.get(format!(
+            "{}/sessions?protocol={PROTOCOL}&game={GAME}",
+            self.url
+        ));
         self.ask(async move {
             Ok(Heard::List(
                 answered(request.send().await).await?.json().await?,
@@ -127,7 +128,7 @@ impl Lobby {
     pub fn find(&mut self, code: &str) {
         self.found = None;
         let request = self.client.get(format!(
-            "{}/codes/{}?protocol={PROTOCOL}",
+            "{}/codes/{}?protocol={PROTOCOL}&game={GAME}",
             self.url,
             code.trim()
         ));
@@ -282,6 +283,7 @@ pub fn keep(
             lobby.beat = 2.0;
             lobby.told = telling;
             lobby.register(&Register {
+                game: GAME.into(),
                 protocol: PROTOCOL,
                 name: session.title.clone(),
                 host: session.name.clone(),

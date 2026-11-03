@@ -14,6 +14,16 @@ use serde::{Deserialize, Serialize};
 /// Games list and see only sessions of their own protocol.
 pub const PROTOCOL: u32 = 13;
 
+/// Which game a session is of. More than one game lists its sessions here, and each
+/// sees only its own: a session is found by its game and its protocol both. A host or
+/// a player that names no game is taken to be this one.
+pub const GAME: &str = "blockracers";
+
+/// The game a request is of when it doesn't say: this one.
+pub fn this_game() -> String {
+    GAME.into()
+}
+
 /// How often a host says its session is still there, and how long the lobby waits
 /// without hearing before it takes the session off the list, in seconds.
 pub const BEAT_EVERY: u64 = 10;
@@ -33,6 +43,9 @@ pub const CODE_LETTERS: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ";
 /// A host putting its session on the list.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Register {
+    /// The game the session is of; see `GAME`.
+    #[serde(default = "this_game")]
+    pub game: String,
     pub protocol: u32,
     pub name: String,
     /// The name of the player hosting.
