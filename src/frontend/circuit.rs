@@ -299,7 +299,7 @@ pub fn keep(
             Projection::Perspective(lens),
             RenderTarget::from(picture.clone()),
             RenderLayers::layer(LAYER),
-            bevy::core_pipeline::tonemapping::Tonemapping::None,
+            bevy::core_pipeline::tonemapping::Tonemapping::Linear,
             Transform::from_translation(scenery::to_world(eye)).looking_to(way(forward), way(up)),
         ))
         .id();

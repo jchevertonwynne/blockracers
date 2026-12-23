@@ -46,6 +46,9 @@ pub fn runtime() -> &'static Runtime {
     static RUNTIME: OnceLock<Runtime> = OnceLock::new();
     RUNTIME.get_or_init(|| {
         // The lobby is asked over HTTPS, and this is whose arithmetic that uses.
+        // Deprecated only for lacking post-quantum key exchange, which rustls has
+        // through aws-lc-rs alone, and that wants cmake to build.
+        #[expect(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
         tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)

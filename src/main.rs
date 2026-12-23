@@ -602,7 +602,8 @@ fn setup_scene(mut commands: Commands) {
         }),
         Transform::from_xyz(0.0, 10.0, 20.0),
         // The original's colours are baked in and meant to reach the screen as they are.
-        Tonemapping::None,
+        // `None` would do that too, but without the dither that keeps the sky from banding.
+        Tonemapping::Linear,
     ));
     commands.spawn((
         DirectionalLight {
