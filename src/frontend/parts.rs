@@ -171,7 +171,7 @@ pub fn keep(
                         Projection::Orthographic(lens),
                         RenderTarget::from(picture.clone()),
                         RenderLayers::layer(LAYER),
-                        bevy::core_pipeline::tonemapping::Tonemapping::None,
+                        bevy::core_pipeline::tonemapping::Tonemapping::Linear,
                         // The picture's middle, looking at it face on.
                         Transform::from_translation(centre + Vec3::Z * 10.0),
                     ))
@@ -210,7 +210,7 @@ pub fn keep(
             // The part's bounds, in the game's own units, to fit it to the slot.
             let (mut low, mut high) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
             for (mesh, _) in &bundles {
-                if let Some(aabb) = meshes.get(&mesh.0).and_then(|mesh| mesh.compute_aabb()) {
+                if let Some(aabb) = meshes.get(&mesh.0).and_then(|mesh| mesh.get_aabb()) {
                     low = low.min(Vec3::from(aabb.center - aabb.half_extents));
                     high = high.max(Vec3::from(aabb.center + aabb.half_extents));
                 }

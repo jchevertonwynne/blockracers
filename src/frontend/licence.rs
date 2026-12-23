@@ -134,7 +134,7 @@ pub fn keep(
                     Projection::Perspective(lens),
                     RenderTarget::from(picture.clone()),
                     RenderLayers::layer(LAYER),
-                    bevy::core_pipeline::tonemapping::Tonemapping::None,
+                    bevy::core_pipeline::tonemapping::Tonemapping::Linear,
                     Transform::from_translation(way(EYE)).looking_at(way(AT), Vec3::Y),
                 ))
                 .id()

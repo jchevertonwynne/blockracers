@@ -140,7 +140,7 @@ pub fn keep(
                 },
                 RenderTarget::from(picture.clone()),
                 RenderLayers::layer(LAYER),
-                bevy::core_pipeline::tonemapping::Tonemapping::None,
+                bevy::core_pipeline::tonemapping::Tonemapping::Linear,
                 Transform::from_translation(at + Vec3::new(0.0, 0.75, -1.95))
                     .looking_at(at + Vec3::Y * 0.5, Vec3::Y),
             ))

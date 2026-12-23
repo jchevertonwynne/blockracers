@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-bevy = { version = "0.19.1", features = ["wav", "serialize"] }
+bevy = { version = "0.20.0", features = ["wav", "serialize"] }
 # What goes over the network when racing online, and the lobby's list.
 serde = { version = "1", features = ["derive"] }
 postcard = { version = "1", default-features = false, features = ["use-std"] }
